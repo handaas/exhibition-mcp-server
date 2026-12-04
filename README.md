@@ -11,6 +11,7 @@
 - 🎪 展会搜索（支持按城市/时间本地筛选）
 - 🏢 参展商筛选
 - 📊 展会参展企业查询
+- 🔎 相似展会查询
 
 ## 环境要求
 
@@ -251,6 +252,21 @@ python server/mcp_server.py streamable-http
 - `resultList`: 参展企业列表，含 `name`、`nameId`。
 - `meta`: 分页和截断诊断。
 
+### 7. exhibition_bigdata_similar_exhibitions
+**功能**: 相似展会查询
+
+查询与指定展会同行业或主题相近的相似展会列表。
+
+**参数**:
+- `matchKeyword` (必需): 目标展会名称或展会 ID
+- `pageIndex` (可选): 页码，从 1 开始，默认 1
+- `pageSize` (可选): 每页返回条数，范围 1-50，默认 10
+
+**返回值**:
+- `total`: 相似展会数量
+- `resultList`: 相似展会列表（含 `_id`、`fairName`、`fairBeginTime`、`fairEndTime`、`fairIndustries`、`fairOrganizers`、`fairCountDown` 等）
+- `meta`: 分页与返回条数信息
+
 ## 使用注意事项
 
 1. **企业全称要求**: 调用需要企业全称的接口前，先用 `exhibition_bigdata_fuzzy_search` 补全；模糊搜索的关键词不要只传省市名。
@@ -292,6 +308,9 @@ python server/mcp_server.py streamable-http
 1. 进博会有哪些企业参展？
 2. 查询CES 2025的参展企业名单
 3. 广交会的参展企业有哪些？
+
+### exhibition_bigdata_similar_exhibitions (相似展会查询)
+1. 查询与中国国际进口博览会同主题的相似展会列表
 
 ## 测试验证
 
