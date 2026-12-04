@@ -1,6 +1,9 @@
 # MCP依赖
 mcp>=1.6.0
 
+# 参数 schema（mcp 的传递依赖，显式声明以便使用 Field）
+pydantic>=2.0
+
 # 环境变量
 python-dotenv>=1.0.0
 

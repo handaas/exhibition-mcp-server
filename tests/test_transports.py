@@ -60,11 +60,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def check_session(self, session):
         await session.initialize()
         tools = await session.list_tools()
-        self.assertEqual(len(tools.tools), 6)
+        self.assertEqual(len(tools.tools), 7)
         self.assertIn(TOOL_NAME, {tool.name for tool in tools.tools})
+        self.assertIn("exhibition_bigdata_similar_exhibitions", {tool.name for tool in tools.tools})
         result = await session.call_tool(TOOL_NAME, {"matchKeyword": "test-fair"})
         self.assertFalse(result.isError)
-        self.assertEqual(json.loads(result.content[0].text), EXPECTED)
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload["total"], EXPECTED["total"])
+        self.assertEqual(payload["resultList"], EXPECTED["resultList"])
+        self.assertEqual(payload["meta"]["pageIndex"], 1)
+        self.assertIn("returnedCount", payload["meta"])
         for arguments in ({"matchKeyword": " "}, {"matchKeyword": "test-fair", "pageIndex": 0}, {"matchKeyword": "test-fair", "pageSize": 51}):
             result = await session.call_tool(TOOL_NAME, arguments)
             self.assertIn("error", json.loads(result.content[0].text))
