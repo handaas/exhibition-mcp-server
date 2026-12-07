@@ -12,6 +12,8 @@ import requests
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
+import threading
+from requests.adapters import HTTPAdapter
 
 load_dotenv()
 
@@ -621,6 +623,98 @@ def _normalize_payload(payload: Any, request_params: dict) -> Any:
     )
 
 
+DEFAULT_PRODUCT_QPS = 5.0
+
+
+def _resolve_product_qps(default: float = DEFAULT_PRODUCT_QPS) -> float:
+    raw = os.environ.get("HANDAAS_PRODUCT_QPS")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        val = float(str(raw).strip())
+    except ValueError:
+        return default
+    if val != val or val == float("inf") or val == float("-inf"):
+        return default
+    return val
+
+
+_RATE_LIMIT_SLEEP = time.sleep
+
+
+class _ProductRateLimiter:
+    """相同 product_id 的单机频率限制器（默认 5 QPS，不同商品互不阻塞）。"""
+
+    def __init__(self, qps=None, sleep_fn=None):
+        self._fixed_qps = qps
+        self._sleep = sleep_fn or _RATE_LIMIT_SLEEP
+        self._lock = threading.Lock()
+        self._next_allowed = {}
+
+    def _qps(self) -> float:
+        return _resolve_product_qps() if self._fixed_qps is None else self._fixed_qps
+
+    def acquire(self, product_id: str) -> float:
+        qps = self._qps()
+        if qps <= 0 or not product_id:
+            return 0.0
+        interval = 1.0 / qps
+        with self._lock:
+            now = time.monotonic()
+            if len(self._next_allowed) > 1024:
+                self._next_allowed = {k: v for k, v in self._next_allowed.items() if v > now}
+            scheduled = self._next_allowed.get(product_id, now)
+            if scheduled < now:
+                scheduled = now
+            self._next_allowed[product_id] = scheduled + interval
+            wait = scheduled - now
+        if wait > 0:
+            self._sleep(wait)
+        return wait
+
+    def reset(self, product_id=None) -> None:
+        with self._lock:
+            if product_id is None:
+                self._next_allowed.clear()
+            else:
+                self._next_allowed.pop(product_id, None)
+
+
+_PRODUCT_RATE_LIMITER = _ProductRateLimiter()
+
+
+_HTTP_SESSION_LOCK = threading.Lock()
+_HTTP_SESSION = None
+
+
+def _get_http_session():
+    global _HTTP_SESSION
+    if _HTTP_SESSION is None:
+        with _HTTP_SESSION_LOCK:
+            if _HTTP_SESSION is None:
+                sess = requests.Session()
+                adapter = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+                sess.mount("https://", adapter)
+                sess.mount("http://", adapter)
+                _HTTP_SESSION = sess
+    return _HTTP_SESSION
+
+
+def _is_unpatched_requests_post() -> bool:
+    fn = getattr(requests, "post", None)
+    return (
+        callable(fn)
+        and getattr(fn, "__module__", "") == "requests.api"
+        and getattr(fn, "__name__", "") == "post"
+    )
+
+
+def _post_gateway(url, **kwargs):
+    if not _is_unpatched_requests_post():
+        return requests.post(url, **kwargs)
+    return _get_http_session().post(url, **kwargs)
+
+
 def call_api(product_id: str, params: dict, max_attempts: int = RETRY_ATTEMPTS) -> Any:
     """
     调用上游数据接口。
@@ -656,7 +750,8 @@ def call_api(product_id: str, params: dict, max_attempts: int = RETRY_ATTEMPTS) 
 
     for attempt in range(1, max_attempts + 1):
         try:
-            response = requests.post(url, data=call_params, timeout=REQUEST_TIMEOUT_SECONDS)
+            _PRODUCT_RATE_LIMITER.acquire(product_id)
+            response = _post_gateway(url, data=call_params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.RequestException as exc:
             last_error = _error(
                 "NETWORK_ERROR",
@@ -1576,6 +1671,56 @@ def exhibition_bigdata_similar_exhibitions(
     result = _decorate_result(result, page_index=index, page_size=size)
     return _limit_response_size(result)
 
+
+
+
+# =============================================================================
+# 领域深度分析内化增强工具（原实验期跨源验证高价值工具合并入本服务，实现单 MCP 闭环）
+# =============================================================================
+
+@mcp.tool()
+def exhibition_bigdata_bidding_info(matchKeyword: str, pageSize: int = 10, keywordType: str = None, pageIndex: int = 1) -> dict:
+    """
+    该接口的功能是根据输入的企业标识符（企业名称、注册号、统一社会信用代码或企业id）和主体类型，查询并返回该企业参与的招投标信息，包括招投标公告类型、项目地区、公告详情及与之相关的企业信息。此接口的用途主要是在招投标信息管理系统中，帮助用户获取特定企业的招投标参与记录和项目详情，可用于企业信用审查、合作伙伴评估、市场竞争分析等场景。如果没有企业全称则先调取fuzzy_search接口获取企业全称。
+
+
+    请求参数:
+    - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id
+    - pageSize: 分页大小 类型：int - 一页最多获取50条数据
+    - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码）
+    - pageIndex: 页码 类型：int - 默认从1开始
+
+    返回参数:
+    - total: 总数 类型：int
+    - resultList: 结果列表 类型：list of dict
+        - biddingId: 招投标Id 类型：string
+        - infoType: 招投标公告类型 类型：string
+        - projectAmount: 项目金额 类型：string
+        - projectRegion: 项目地区 类型：dict
+        - publishDate: 公告发布时间 类型：int
+        - role: 招投标角色 类型：string - 招标，中标
+        - title: 公告标题 类型：string
+        - winningBidderList: 中标企业 类型：list of dict
+            - name: 企业名称 类型：string
+            - nameId: 企业ID 类型：string
+        - subjectMatterList: 标的物 类型：list of string
+        - purchasingBidderList: 招标企业 类型：list of dict
+            - name: 企业名称 类型：string
+            - nameId: 企业ID 类型：string
+    """
+    # 构建请求参数
+    params = {
+        'matchKeyword': matchKeyword,
+        'pageSize': pageSize,
+        'keywordType': keywordType,
+        'pageIndex': pageIndex,
+    }
+
+    # 过滤None值
+    params = {k: v for k, v in params.items() if v is not None}
+
+    # 调用API
+    return call_api('66bf124bf134a4c21b4fc2fa', params)
 
 if __name__ == "__main__":
     print("正在启动MCP服务...", file=sys.stderr)
