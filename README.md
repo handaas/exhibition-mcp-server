@@ -12,6 +12,7 @@
 - 🏢 参展商筛选
 - 📊 展会参展企业查询
 - 🔎 相似展会查询
+- 📑 企业招投标参与记录查询
 
 ## 环境要求
 
@@ -113,6 +114,19 @@ python server/mcp_server.py streamable-http
 
 
 ## 可用工具
+
+本服务共提供 **8 个工具**：
+
+| 序号 | 工具英文名 | 工具中文名 | 核心说明 |
+| ---: | --- | --- | --- |
+| 1 | `exhibition_bigdata_fuzzy_search` | 关键词查询企业 | 企业关键词模糊查询 |
+| 2 | `exhibition_bigdata_exhibition_participation` | 企业参展信息 | 查询企业参展记录 |
+| 3 | `exhibition_bigdata_exhibition_venue_search` | 展馆查询 | 搜索展会场馆 |
+| 4 | `exhibition_bigdata_exhibition_search` | 展会搜索 | 搜索展会 |
+| 5 | `exhibition_bigdata_exhibitor_search` | 展商查询 | 筛选参展商 |
+| 6 | `exhibition_bigdata_exhibition_exhibitors` | 参展企业 | 查询展会参展企业 |
+| 7 | `exhibition_bigdata_similar_exhibitions` | 相似展会 | 查询与指定展会同行业或主题相近的相似展会列表 |
+| 8 | `exhibition_bigdata_bidding_info` | 企业招投标信息 | 查询企业参与的招标与中标公告明细、标的物、项目地区与金额 |
 
 > **通用约定**
 > - `pageIndex`、`pageSize` 都是整数；`pageIndex` 从1开始，`pageSize` 是**每页返回条数**（1-50），不是分页结束位置或偏移量。
@@ -266,6 +280,21 @@ python server/mcp_server.py streamable-http
 - `total`: 相似展会数量
 - `resultList`: 相似展会列表（含 `_id`、`fairName`、`fairBeginTime`、`fairEndTime`、`fairIndustries`、`fairOrganizers`、`fairCountDown` 等）
 - `meta`: 分页与返回条数信息
+
+### 8. exhibition_bigdata_bidding_info
+**功能**: 企业招投标信息
+
+查询企业参与的招投标历史记录，返回公告标题、公告类型、招投标角色（招标/中标）、项目地区、标的物及中标/招标单位等信息。
+
+**参数**:
+- `matchKeyword` (必需): 匹配关键词 - 企业名称/注册号/统一社会信用代码/企业id
+- `pageSize` (可选): 分页大小 - 一页最多获取50条数据
+- `keywordType` (可选): 主体类型 - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码）
+- `pageIndex` (可选): 页码 - 默认从1开始
+
+**返回值**:
+- `total`: 招投标记录总数
+- `resultList`: 招投标列表（含 `biddingId`、`title`、`infoType`、`role`、`publishDate`、`projectRegion`、`subjectMatterList`、`projectAmount` 等）
 
 ## 使用注意事项
 
